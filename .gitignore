@@ -1,0 +1,30 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Frontend environment
+apps/web/.env.local
+
+# Build outputs
+.next/
+dist/
+build/
+coverage/
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editor and OS
+.vscode/
+.DS_Store
+Thumbs.db
+# Exclude nested duplicate project
+/digital-heroes-phase1/
