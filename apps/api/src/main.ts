@@ -1,14 +1,26 @@
+
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { json, urlencoded } from 'express';
+import { json, urlencoded, Request } from 'express';
+
+type RawBodyRequest = Request & {
+  rawBody?: Buffer;
+};
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     bodyParser: false,
   });
 
-  // Increase request body limits for designs containing images.
-  app.use(json({ limit: '15mb' }));
+  // Preserve the original JSON body for Razorpay webhook verification.
+  app.use(
+    json({
+      limit: '15mb',
+      verify: (req, _res, buffer) => {
+        (req as RawBodyRequest).rawBody = Buffer.from(buffer);
+      },
+    }),
+  );
 
   app.use(
     urlencoded({
@@ -19,7 +31,6 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api');
 
-  // Allow the deployed frontend and local development frontend.
   const allowedOrigins = (
     process.env.FRONTEND_URL || 'http://localhost:3000'
   )
@@ -32,7 +43,6 @@ async function bootstrap() {
     credentials: true,
   });
 
-  // Render provides PORT automatically.
   const port = Number(process.env.PORT) || 3001;
 
   await app.listen(port, '0.0.0.0');

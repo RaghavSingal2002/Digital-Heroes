@@ -28,3 +28,13 @@ pnpm-debug.log*
 Thumbs.db
 # Exclude nested duplicate project
 /digital-heroes-phase1/
+
+if (-not (Test-Path ".gitignore")) {
+    New-Item -ItemType File -Path ".gitignore" | Out-Null
+}
+
+if (-not (Select-String -Path ".gitignore" -Pattern '^\s*/?backups/?\s*$' -Quiet)) {
+    Add-Content ".gitignore" "`n# Local database backups`n/backups/"
+}
+# Local database backups
+/backups/

@@ -170,6 +170,10 @@ model OrderItem {
   productId String  @db.Uuid
   designId  String? @db.Uuid
 
+  // Original cart item snapshot at checkout
+  sourceCartItemId        String?   @db.Uuid
+  sourceCartItemUpdatedAt DateTime?
+
   order   Order   @relation(fields: [orderId], references: [id])
   product Product @relation(fields: [productId], references: [id])
   design  Design? @relation(fields: [designId], references: [id])
@@ -219,4 +223,18 @@ model CartItem {
 
   @@index([cartId])
   @@map("cart_items")
+}
+
+// ===============================
+// RAZORPAY WEBHOOK EVENTS
+// ===============================
+
+model RazorpayWebhookEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  eventId     String   @unique
+  event       String
+  processedAt DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@map("razorpay_webhook_events")
 }
