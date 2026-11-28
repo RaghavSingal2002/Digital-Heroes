@@ -1,4 +1,3 @@
-
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { json, urlencoded } from 'express';
@@ -20,14 +19,25 @@ async function bootstrap() {
 
   app.setGlobalPrefix('api');
 
+  // Allow the deployed frontend and local development frontend.
+  const allowedOrigins = (
+    process.env.FRONTEND_URL || 'http://localhost:3000'
+  )
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+
   app.enableCors({
-    origin: 'http://localhost:3000',
+    origin: allowedOrigins,
     credentials: true,
   });
 
-  await app.listen(3001);
+  // Render provides PORT automatically.
+  const port = Number(process.env.PORT) || 3001;
 
-  console.log('Backend running at http://localhost:3001');
+  await app.listen(port, '0.0.0.0');
+
+  console.log(`Backend running on port ${port}`);
 }
 
 bootstrap();
