@@ -1,7 +1,7 @@
 
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/components/auth-provider";
@@ -47,6 +47,19 @@ interface AdminOrder {
   }[];
 }
 
+interface PaginationInfo {
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+}
+
+interface OrdersResponse {
+  orders?: AdminOrder[];
+  data?: AdminOrder[];
+  pagination?: Partial<PaginationInfo>;
+}
+
 const emptyStats: DashboardStats = {
   totalOrders: 0,
   pendingOrders: 0,
@@ -57,6 +70,13 @@ const emptyStats: DashboardStats = {
   cancelledOrders: 0,
   totalRevenue: 0,
   totalCustomers: 0,
+};
+
+const emptyPagination: PaginationInfo = {
+  total: 0,
+  page: 1,
+  limit: 20,
+  totalPages: 0,
 };
 
 const statuses: OrderStatus[] = [
@@ -79,6 +99,10 @@ function getErrorMessage(data: unknown, fallback: string): string {
     if (typeof message === "string") {
       return message;
     }
+
+    if (Array.isArray(message)) {
+      return message.join(", ");
+    }
   }
 
   return fallback;
@@ -90,68 +114,128 @@ export default function AdminDashboardPage() {
 
   const [stats, setStats] = useState<DashboardStats>(emptyStats);
   const [orders, setOrders] = useState<AdminOrder[]>([]);
+  const [pagination, setPagination] =
+    useState<PaginationInfo>(emptyPagination);
+
   const [fetching, setFetching] = useState(true);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
   const [search, setSearch] = useState("");
+  const [appliedSearch, setAppliedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+
   const [updatingId, setUpdatingId] = useState<string | null>(null);
 
-  const loadDashboard = useCallback(async () => {
-    const token = localStorage.getItem("accessToken");
+  // Load dashboard statistics and paginated orders.
+  const loadDashboard = useCallback(
+    async (
+      pageToLoad: number,
+      searchTerm: string,
+      selectedStatus: string
+    ) => {
+      const token = localStorage.getItem("accessToken");
 
-    if (!token) {
-      router.replace("/login");
-      return;
-    }
+      if (!token) {
+        router.replace("/login");
+        throw new Error("Please log in to continue.");
+      }
 
-    const headers = {
-      Authorization: `Bearer ${token}`,
-    };
+      const headers = {
+        Authorization: `Bearer ${token}`,
+      };
 
-    const [statsResponse, ordersResponse] = await Promise.all([
-      fetch(`${API_URL}/admin/dashboard`, {
-        headers,
-        cache: "no-store",
-      }),
-      fetch(`${API_URL}/admin/orders`, {
-        headers,
-        cache: "no-store",
-      }),
-    ]);
+      const params = new URLSearchParams({
+        page: String(pageToLoad),
+        limit: "20",
+      });
 
-    if (
-      statsResponse.status === 401 ||
-      ordersResponse.status === 401
-    ) {
-      throw new Error("Your session has expired. Please log in again.");
-    }
+      if (searchTerm.trim()) {
+        params.set("search", searchTerm.trim());
+      }
 
-    if (
-      statsResponse.status === 403 ||
-      ordersResponse.status === 403
-    ) {
-      throw new Error("Your account does not have administrator access.");
-    }
+      if (selectedStatus !== "ALL") {
+        params.set("status", selectedStatus);
+      }
 
-    if (!statsResponse.ok || !ordersResponse.ok) {
-      throw new Error("Unable to load admin dashboard information.");
-    }
+      const [statsResponse, ordersResponse] = await Promise.all([
+        fetch(`${API_URL}/admin/dashboard`, {
+          headers,
+          cache: "no-store",
+        }),
+        fetch(`${API_URL}/admin/orders?${params.toString()}`, {
+          headers,
+          cache: "no-store",
+        }),
+      ]);
 
-    const statsData: DashboardStats = await statsResponse.json();
-    const ordersData = await ordersResponse.json();
+      if (
+        statsResponse.status === 401 ||
+        ordersResponse.status === 401
+      ) {
+        router.replace("/login");
+        throw new Error("Your session has expired. Please log in again.");
+      }
 
-    setStats({ ...emptyStats, ...statsData });
+      if (
+        statsResponse.status === 403 ||
+        ordersResponse.status === 403
+      ) {
+        throw new Error(
+          "Your account does not have administrator access."
+        );
+      }
 
-    setOrders(
-      Array.isArray(ordersData)
+      if (!statsResponse.ok || !ordersResponse.ok) {
+        throw new Error(
+          "Unable to load admin dashboard information."
+        );
+      }
+
+      const statsData: DashboardStats = await statsResponse.json();
+      const ordersData: OrdersResponse | AdminOrder[] =
+        await ordersResponse.json();
+
+      setStats({
+        ...emptyStats,
+        ...statsData,
+      });
+
+      const receivedOrders = Array.isArray(ordersData)
         ? ordersData
-        : Array.isArray(ordersData.data)
-          ? ordersData.data
-          : []
-    );
-  }, [router]);
+        : Array.isArray(ordersData.orders)
+          ? ordersData.orders
+          : Array.isArray(ordersData.data)
+            ? ordersData.data
+            : [];
 
+      const responsePagination = Array.isArray(ordersData)
+        ? undefined
+        : ordersData.pagination;
+
+      setOrders(receivedOrders);
+
+      setPagination({
+        total: Number(
+          responsePagination?.total ?? receivedOrders.length
+        ),
+        page: Number(
+          responsePagination?.page ?? pageToLoad
+        ),
+        limit: Number(
+          responsePagination?.limit ?? 20
+        ),
+        totalPages: Number(
+          responsePagination?.totalPages ??
+            Math.ceil(receivedOrders.length / 20)
+        ),
+      });
+    },
+    [router]
+  );
+
+  // Verify administrator access and reload when filters or page change.
   useEffect(() => {
     if (loading) return;
 
@@ -171,7 +255,8 @@ export default function AdminDashboardPage() {
       try {
         setFetching(true);
         setError("");
-        await loadDashboard();
+
+        await loadDashboard(page, appliedSearch, statusFilter);
       } catch (err) {
         if (active) {
           setError(
@@ -192,25 +277,27 @@ export default function AdminDashboardPage() {
     return () => {
       active = false;
     };
-  }, [user, loading, router, loadDashboard]);
+  }, [
+    user,
+    loading,
+    router,
+    loadDashboard,
+    page,
+    appliedSearch,
+    statusFilter,
+  ]);
 
-  const filteredOrders = useMemo(() => {
-    const query = search.trim().toLowerCase();
+  // Debounce search requests to avoid calling the API on every keystroke.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setPage(1);
+      setAppliedSearch(search.trim());
+    }, 400);
 
-    return orders.filter((order) => {
-      const matchesSearch =
-        !query ||
-        order.orderNumber.toLowerCase().includes(query) ||
-        (order.user?.fullName ?? "").toLowerCase().includes(query) ||
-        (order.user?.email ?? "").toLowerCase().includes(query);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-      const matchesStatus =
-        statusFilter === "ALL" || order.status === statusFilter;
-
-      return matchesSearch && matchesStatus;
-    });
-  }, [orders, search, statusFilter]);
-
+  // Update an order's status.
   async function updateOrderStatus(
     orderId: string,
     newStatus: OrderStatus
@@ -235,7 +322,9 @@ export default function AdminDashboardPage() {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ status: newStatus }),
+          body: JSON.stringify({
+            status: newStatus,
+          }),
         }
       );
 
@@ -243,19 +332,14 @@ export default function AdminDashboardPage() {
 
       if (!response.ok) {
         throw new Error(
-          getErrorMessage(result, "Could not update order status.")
+          getErrorMessage(
+            result,
+            "Could not update order status."
+          )
         );
       }
 
-      setOrders((current) =>
-        current.map((order) =>
-          order.id === orderId
-            ? { ...order, status: newStatus }
-            : order
-        )
-      );
-
-      await loadDashboard();
+      await loadDashboard(page, appliedSearch, statusFilter);
 
       setSuccess("Order status updated successfully.");
     } catch (err) {
@@ -269,15 +353,19 @@ export default function AdminDashboardPage() {
     }
   }
 
+  // Manually refresh the dashboard.
   async function refreshDashboard() {
     try {
       setFetching(true);
       setError("");
       setSuccess("");
-      await loadDashboard();
+
+      await loadDashboard(page, appliedSearch, statusFilter);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Refresh failed."
+        err instanceof Error
+          ? err.message
+          : "Refresh failed."
       );
     } finally {
       setFetching(false);
@@ -310,7 +398,7 @@ export default function AdminDashboardPage() {
     {
       title: "Total Revenue",
       value: `₹${Number(stats.totalRevenue).toLocaleString("en-IN")}`,
-      description: "Non-cancelled orders",
+      description: "Paid order revenue",
       icon: "💰",
     },
     {
@@ -328,16 +416,32 @@ export default function AdminDashboardPage() {
   ];
 
   const orderOverview = [
-    { label: "Confirmed", value: stats.confirmedOrders },
-    { label: "In Production", value: stats.inProductionOrders },
-    { label: "Shipped", value: stats.shippedOrders },
-    { label: "Delivered", value: stats.deliveredOrders },
-    { label: "Cancelled", value: stats.cancelledOrders },
+    {
+      label: "Confirmed",
+      value: stats.confirmedOrders,
+    },
+    {
+      label: "In Production",
+      value: stats.inProductionOrders,
+    },
+    {
+      label: "Shipped",
+      value: stats.shippedOrders,
+    },
+    {
+      label: "Delivered",
+      value: stats.deliveredOrders,
+    },
+    {
+      label: "Cancelled",
+      value: stats.cancelledOrders,
+    },
   ];
 
   return (
     <main className="min-h-screen bg-gray-100">
       <div className="flex min-h-screen">
+        {/* Admin Sidebar */}
         <aside className="hidden w-64 shrink-0 bg-gray-950 p-6 text-white md:block">
           <h1 className="mb-10 text-2xl font-bold">
             Digital Heroes
@@ -371,12 +475,14 @@ export default function AdminDashboardPage() {
           </nav>
         </aside>
 
+        {/* Main Dashboard */}
         <section className="min-w-0 flex-1 p-5 sm:p-8">
           <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-3xl font-bold text-gray-900">
                 Admin Dashboard
               </h2>
+
               <p className="mt-2 text-gray-500">
                 Monitor your Digital Heroes store and manage orders.
               </p>
@@ -386,12 +492,14 @@ export default function AdminDashboardPage() {
               <p className="text-sm font-semibold text-gray-800">
                 {user.fullName || user.email}
               </p>
+
               <p className="text-xs font-medium text-green-600">
                 Administrator
               </p>
             </div>
           </header>
 
+          {/* Notifications */}
           {error && (
             <div className="mb-5 rounded-lg border border-red-200 bg-red-50 p-4 text-red-700">
               {error}
@@ -405,11 +513,12 @@ export default function AdminDashboardPage() {
           )}
 
           {fetching ? (
-            <div className="rounded-xl bg-white p-10 text-center">
-              Loading dashboard statistics...
+            <div className="rounded-xl bg-white p-10 text-center text-gray-600">
+              Loading dashboard information...
             </div>
           ) : (
             <>
+              {/* Dashboard Statistics */}
               <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
                 {statCards.map((card) => (
                   <div
@@ -420,7 +529,10 @@ export default function AdminDashboardPage() {
                       <p className="text-sm font-medium text-gray-500">
                         {card.title}
                       </p>
-                      <span className="text-2xl">{card.icon}</span>
+
+                      <span className="text-2xl">
+                        {card.icon}
+                      </span>
                     </div>
 
                     <p className="mt-4 text-3xl font-bold text-gray-900">
@@ -434,6 +546,7 @@ export default function AdminDashboardPage() {
                 ))}
               </div>
 
+              {/* Order Overview */}
               <section className="mt-8 rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
                 <h3 className="mb-5 text-xl font-bold text-gray-900">
                   Order Overview
@@ -448,6 +561,7 @@ export default function AdminDashboardPage() {
                       <p className="text-sm text-gray-500">
                         {item.label}
                       </p>
+
                       <p className="mt-2 text-2xl font-bold text-gray-900">
                         {item.value}
                       </p>
@@ -456,18 +570,21 @@ export default function AdminDashboardPage() {
                 </div>
               </section>
 
+              {/* Order Management */}
               <section className="mt-8 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 p-6">
                   <div>
                     <h3 className="text-xl font-bold text-gray-900">
                       Order Management
                     </h3>
+
                     <p className="mt-1 text-sm text-gray-500">
                       Search, filter and update customer orders.
                     </p>
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => void refreshDashboard()}
                     disabled={fetching}
                     className="rounded-lg bg-black px-4 py-2 text-sm font-semibold text-white hover:bg-gray-800 disabled:opacity-50"
@@ -476,6 +593,7 @@ export default function AdminDashboardPage() {
                   </button>
                 </div>
 
+                {/* Search and Filters */}
                 <div className="grid gap-3 border-b border-gray-200 p-5 md:grid-cols-2">
                   <input
                     type="search"
@@ -487,10 +605,16 @@ export default function AdminDashboardPage() {
 
                   <select
                     value={statusFilter}
-                    onChange={(event) => setStatusFilter(event.target.value)}
+                    onChange={(event) => {
+                      setPage(1);
+                      setStatusFilter(event.target.value);
+                    }}
                     className="rounded-lg border border-gray-300 p-3 outline-none focus:border-black"
                   >
-                    <option value="ALL">All Order Statuses</option>
+                    <option value="ALL">
+                      All Order Statuses
+                    </option>
+
                     {statuses.map((status) => (
                       <option key={status} value={status}>
                         {status.replaceAll("_", " ")}
@@ -499,6 +623,7 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
 
+                {/* Orders Table */}
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-sm">
                     <thead className="bg-gray-50 text-gray-600">
@@ -514,8 +639,11 @@ export default function AdminDashboardPage() {
                     </thead>
 
                     <tbody className="divide-y divide-gray-100">
-                      {filteredOrders.map((order) => (
-                        <tr key={order.id} className="hover:bg-gray-50">
+                      {orders.map((order) => (
+                        <tr
+                          key={order.id}
+                          className="hover:bg-gray-50"
+                        >
                           <td className="whitespace-nowrap p-4 font-medium">
                             {order.orderNumber}
                           </td>
@@ -524,6 +652,7 @@ export default function AdminDashboardPage() {
                             <div>
                               {order.user?.fullName || "Customer"}
                             </div>
+
                             <div className="text-xs text-gray-500">
                               {order.user?.email || ""}
                             </div>
@@ -539,7 +668,10 @@ export default function AdminDashboardPage() {
                           </td>
 
                           <td className="whitespace-nowrap p-4">
-                            ₹{Number(order.total).toLocaleString("en-IN")}
+                            ₹
+                            {Number(order.total).toLocaleString(
+                              "en-IN"
+                            )}
                           </td>
 
                           <td className="p-4">
@@ -561,7 +693,10 @@ export default function AdminDashboardPage() {
                               className="min-w-40 rounded-lg border border-gray-300 p-2 text-xs disabled:opacity-50"
                             >
                               {statuses.map((status) => (
-                                <option key={status} value={status}>
+                                <option
+                                  key={status}
+                                  value={status}
+                                >
                                   {status.replaceAll("_", " ")}
                                 </option>
                               ))}
@@ -575,14 +710,14 @@ export default function AdminDashboardPage() {
                           </td>
 
                           <td className="whitespace-nowrap p-4 text-gray-500">
-                            {new Date(order.createdAt).toLocaleDateString(
-                              "en-IN"
-                            )}
+                            {new Date(
+                              order.createdAt
+                            ).toLocaleDateString("en-IN")}
                           </td>
                         </tr>
                       ))}
 
-                      {filteredOrders.length === 0 && (
+                      {orders.length === 0 && (
                         <tr>
                           <td
                             colSpan={7}
@@ -596,8 +731,62 @@ export default function AdminDashboardPage() {
                   </table>
                 </div>
 
-                <div className="border-t border-gray-200 p-4 text-sm text-gray-500">
-                  Showing {filteredOrders.length} of {orders.length} orders
+                {/* Pagination */}
+                <div className="flex flex-wrap items-center justify-between gap-4 border-t border-gray-200 p-4">
+                  <p className="text-sm text-gray-500">
+                    Showing{" "}
+                    {pagination.total === 0
+                      ? 0
+                      : (pagination.page - 1) *
+                          pagination.limit +
+                        1}
+                    {" - "}
+                    {Math.min(
+                      pagination.page * pagination.limit,
+                      pagination.total
+                    )}{" "}
+                    of {pagination.total} orders
+                  </p>
+
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPage((current) =>
+                          Math.max(1, current - 1)
+                        )
+                      }
+                      disabled={page <= 1 || fetching}
+                      className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Previous
+                    </button>
+
+                    <span className="text-sm text-gray-600">
+                      Page {pagination.page} of{" "}
+                      {Math.max(1, pagination.totalPages)}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPage((current) =>
+                          Math.min(
+                            pagination.totalPages,
+                            current + 1
+                          )
+                        )
+                      }
+                      disabled={
+                        page >= pagination.totalPages ||
+                        pagination.totalPages === 0 ||
+                        fetching
+                      }
+                      className="rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Next
+                    </button>
+                  </div>
                 </div>
               </section>
             </>

@@ -2,7 +2,14 @@
 import {
   Injectable,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
+
+import {
+  OrderStatus,
+  PaymentStatus,
+  Prisma,
+} from '@prisma/client';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateOrderStatusDto } from './dto/update-order-status.dto';
@@ -27,36 +34,38 @@ export class AdminService {
       cancelledOrders,
       revenue,
       totalCustomers,
+      activeCustomers,
     ] = await Promise.all([
       this.prisma.order.count(),
 
       this.prisma.order.count({
-        where: { status: 'PENDING' },
+        where: { status: OrderStatus.PENDING },
       }),
 
       this.prisma.order.count({
-        where: { status: 'CONFIRMED' },
+        where: { status: OrderStatus.CONFIRMED },
       }),
 
       this.prisma.order.count({
-        where: { status: 'IN_PRODUCTION' },
+        where: { status: OrderStatus.IN_PRODUCTION },
       }),
 
       this.prisma.order.count({
-        where: { status: 'SHIPPED' },
+        where: { status: OrderStatus.SHIPPED },
       }),
 
       this.prisma.order.count({
-        where: { status: 'DELIVERED' },
+        where: { status: OrderStatus.DELIVERED },
       }),
 
       this.prisma.order.count({
-        where: { status: 'CANCELLED' },
+        where: { status: OrderStatus.CANCELLED },
       }),
 
+      // Revenue includes successfully paid orders only.
       this.prisma.order.aggregate({
         where: {
-          status: { not: 'CANCELLED' },
+          paymentStatus: PaymentStatus.PAID,
         },
         _sum: {
           total: true,
@@ -65,6 +74,13 @@ export class AdminService {
 
       this.prisma.user.count({
         where: { role: 'CUSTOMER' },
+      }),
+
+      this.prisma.user.count({
+        where: {
+          role: 'CUSTOMER',
+          isActive: true,
+        },
       }),
     ]);
 
@@ -78,6 +94,7 @@ export class AdminService {
       cancelledOrders,
       totalRevenue: Number(revenue._sum.total ?? 0),
       totalCustomers,
+      activeCustomers,
     };
   }
 
@@ -85,31 +102,97 @@ export class AdminService {
   // ORDER MANAGEMENT
   // ==========================================
 
-  // Retrieve all customer orders
-  async getAllOrders() {
-    return this.prisma.order.findMany({
-      include: {
-        user: {
-          select: {
-            id: true,
-            fullName: true,
-            email: true,
+  // Paginated, searchable and filterable orders.
+
+  async getAllOrders(
+    page = 1,
+    limit = 20,
+    search?: string,
+    status?: OrderStatus,
+  ) {
+    const safePage = Math.max(1, Math.floor(page));
+    const safeLimit = Math.min(
+      100,
+      Math.max(1, Math.floor(limit)),
+    );
+
+    const skip = (safePage - 1) * safeLimit;
+    const searchTerm = search?.trim();
+
+    const where: Prisma.OrderWhereInput = {
+      ...(status ? { status } : {}),
+
+      ...(searchTerm
+        ? {
+            OR: [
+              {
+                orderNumber: {
+                  contains: searchTerm,
+                  mode: 'insensitive',
+                },
+              },
+              {
+                user: {
+                  fullName: {
+                    contains: searchTerm,
+                    mode: 'insensitive',
+                  },
+                },
+              },
+              {
+                user: {
+                  email: {
+                    contains: searchTerm,
+                    mode: 'insensitive',
+                  },
+                },
+              },
+            ],
+          }
+        : {}),
+    };
+
+    const [orders, total] = await Promise.all([
+      this.prisma.order.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+            },
+          },
+          items: {
+            include: {
+              product: true,
+              design: true,
+            },
           },
         },
-        items: {
-          include: {
-            product: true,
-            design: true,
-          },
+        orderBy: {
+          createdAt: 'desc',
         },
+        skip,
+        take: safeLimit,
+      }),
+
+      this.prisma.order.count({ where }),
+    ]);
+
+    return {
+      orders,
+      pagination: {
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.ceil(total / safeLimit),
       },
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
+    };
   }
 
-  // Retrieve a particular order
+  // Retrieve a particular order.
+
   async getOrderById(id: string) {
     const order = await this.prisma.order.findUnique({
       where: { id },
@@ -137,24 +220,144 @@ export class AdminService {
     return order;
   }
 
-  // Update order status
+  // ==========================================
+  // ORDER STATUS MANAGEMENT
+  // ==========================================
+
+  private validateOrderTransition(
+    currentStatus: OrderStatus,
+    nextStatus: OrderStatus,
+    paymentStatus: PaymentStatus,
+  ) {
+    if (currentStatus === nextStatus) {
+      throw new BadRequestException(
+        'Order already has this status.',
+      );
+    }
+
+    const allowedTransitions: Record<
+      OrderStatus,
+      OrderStatus[]
+    > = {
+      PENDING: [
+        OrderStatus.CONFIRMED,
+        OrderStatus.CANCELLED,
+      ],
+
+      CONFIRMED: [
+        OrderStatus.IN_PRODUCTION,
+        OrderStatus.CANCELLED,
+      ],
+
+      IN_PRODUCTION: [
+        OrderStatus.SHIPPED,
+      ],
+
+      SHIPPED: [
+        OrderStatus.DELIVERED,
+      ],
+
+      DELIVERED: [],
+
+      CANCELLED: [],
+    };
+
+    if (
+      !allowedTransitions[currentStatus].includes(nextStatus)
+    ) {
+      throw new BadRequestException(
+        `Cannot change order status from ${currentStatus} to ${nextStatus}.`,
+      );
+    }
+
+    // Unpaid orders cannot be confirmed or fulfilled.
+    const fulfillmentStatuses: OrderStatus[] = [
+      OrderStatus.CONFIRMED,
+      OrderStatus.IN_PRODUCTION,
+      OrderStatus.SHIPPED,
+      OrderStatus.DELIVERED,
+    ];
+
+    if (
+      fulfillmentStatuses.includes(nextStatus) &&
+      paymentStatus !== PaymentStatus.PAID
+    ) {
+      throw new BadRequestException(
+        'Only successfully paid orders can be confirmed or fulfilled.',
+      );
+    }
+
+    // Paid orders must be refunded before cancellation.
+    if (
+      nextStatus === OrderStatus.CANCELLED &&
+      paymentStatus === PaymentStatus.PAID
+    ) {
+      throw new BadRequestException(
+        'Paid orders must be refunded before cancellation.',
+      );
+    }
+  }
+
   async updateOrderStatus(
     id: string,
     dto: UpdateOrderStatusDto,
   ) {
-    const order = await this.prisma.order.findUnique({
-      where: { id },
-    });
+    return this.prisma.$transaction(async (tx) => {
+      const existingOrder = await tx.order.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          status: true,
+          paymentStatus: true,
+        },
+      });
 
-    if (!order) {
-      throw new NotFoundException('Order not found.');
-    }
+      if (!existingOrder) {
+        throw new NotFoundException('Order not found.');
+      }
 
-    return this.prisma.order.update({
-      where: { id },
-      data: {
-        status: dto.status,
-      },
+      this.validateOrderTransition(
+        existingOrder.status,
+        dto.status,
+        existingOrder.paymentStatus,
+      );
+
+      // Conditional update protects against stale concurrent updates.
+      const updated = await tx.order.updateMany({
+        where: {
+          id,
+          status: existingOrder.status,
+          paymentStatus: existingOrder.paymentStatus,
+        },
+        data: {
+          status: dto.status,
+        },
+      });
+
+      if (updated.count !== 1) {
+        throw new BadRequestException(
+          'Order was modified by another request. Refresh and try again.',
+        );
+      }
+
+      return tx.order.findUnique({
+        where: { id },
+        include: {
+          user: {
+            select: {
+              id: true,
+              fullName: true,
+              email: true,
+            },
+          },
+          items: {
+            include: {
+              product: true,
+              design: true,
+            },
+          },
+        },
+      });
     });
   }
 
@@ -162,77 +365,83 @@ export class AdminService {
   // CUSTOMER MANAGEMENT
   // ==========================================
 
-  // Retrieve and search customers
   async getCustomers(search?: string) {
-    const customers = await this.prisma.user.findMany({
-      where: {
-        role: 'CUSTOMER',
+    const searchTerm = search?.trim();
 
-        ...(search?.trim()
-          ? {
-              OR: [
-                {
-                  fullName: {
-                    contains: search.trim(),
-                    mode: 'insensitive',
-                  },
+    const where: Prisma.UserWhereInput = {
+      role: 'CUSTOMER',
+
+      ...(searchTerm
+        ? {
+            OR: [
+              {
+                fullName: {
+                  contains: searchTerm,
+                  mode: 'insensitive',
                 },
-                {
-                  email: {
-                    contains: search.trim(),
-                    mode: 'insensitive',
-                  },
+              },
+              {
+                email: {
+                  contains: searchTerm,
+                  mode: 'insensitive',
                 },
-              ],
-            }
-          : {}),
-      },
+              },
+            ],
+          }
+        : {}),
+    };
 
-      select: {
-        id: true,
-        fullName: true,
-        email: true,
-        isActive: true,
-        createdAt: true,
-      },
+    const [customers, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        select: {
+          id: true,
+          email: true,
+          fullName: true,
+          role: true,
+          isActive: true,
+          createdAt: true,
+        },
+        orderBy: {
+          createdAt: 'desc',
+        },
+        take: 100,
+      }),
 
-      orderBy: {
-        createdAt: 'desc',
-      },
-    });
+      this.prisma.user.count({ where }),
+    ]);
 
     return {
-      total: customers.length,
       customers,
+      total,
     };
   }
 
-  // Retrieve a particular customer with order history
   async getCustomerById(id: string) {
     const customer = await this.prisma.user.findFirst({
       where: {
         id,
         role: 'CUSTOMER',
       },
-
       select: {
         id: true,
-        fullName: true,
         email: true,
+        fullName: true,
+        role: true,
         isActive: true,
         createdAt: true,
-
         orders: {
+          orderBy: {
+            createdAt: 'desc',
+          },
+          take: 50,
           select: {
             id: true,
             orderNumber: true,
             status: true,
+            paymentStatus: true,
             total: true,
             createdAt: true,
-          },
-
-          orderBy: {
-            createdAt: 'desc',
           },
         },
       },
@@ -245,7 +454,6 @@ export class AdminService {
     return customer;
   }
 
-  // Activate or deactivate a customer
   async updateCustomerStatus(
     id: string,
     dto: UpdateCustomerStatusDto,
@@ -255,6 +463,9 @@ export class AdminService {
         id,
         role: 'CUSTOMER',
       },
+      select: {
+        id: true,
+      },
     });
 
     if (!customer) {
@@ -263,15 +474,14 @@ export class AdminService {
 
     return this.prisma.user.update({
       where: { id },
-
       data: {
         isActive: dto.isActive,
       },
-
       select: {
         id: true,
-        fullName: true,
         email: true,
+        fullName: true,
+        role: true,
         isActive: true,
       },
     });

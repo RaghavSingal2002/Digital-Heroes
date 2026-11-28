@@ -31,16 +31,33 @@ export class AuthService {
     this.supabase = createClient(url, anonKey);
   }
 
-  // Normalize email
+  // Normalize email addresses
   private normalizeEmail(email: string): string {
     return email.trim().toLowerCase();
+  }
+
+  // Return only fields safe to expose to the frontend
+  private toPublicUser(user: {
+    id: string;
+    email: string;
+    fullName: string | null;
+    role: string;
+    isActive: boolean;
+  }) {
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: user.role,
+      isActive: user.isActive,
+    };
   }
 
   // ---------------- REGISTER ----------------
 
   async register(dto: RegisterDto) {
     const email = this.normalizeEmail(dto.email);
-    const fullName = dto.fullName.trim();
+    const fullName = dto.fullName?.trim();
 
     if (!email || !fullName) {
       throw new BadRequestException(
@@ -97,7 +114,7 @@ export class AuthService {
 
       requiresEmailConfirmation: !data.session,
 
-      user,
+      user: this.toPublicUser(user),
 
       accessToken: data.session?.access_token ?? null,
 
@@ -124,7 +141,7 @@ export class AuthService {
 
     if (error || !data.user || !data.session) {
       throw new UnauthorizedException(
-        error?.message || 'Invalid email or password.',
+        'Invalid email or password.',
       );
     }
 
@@ -162,13 +179,19 @@ export class AuthService {
 
       refreshToken: data.session.refresh_token,
 
-      user,
+      user: this.toPublicUser(user),
     };
   }
 
   // ---------------- VERIFY ACCESS TOKEN ----------------
 
   async validateAccessToken(accessToken: string) {
+    if (!accessToken || !accessToken.trim()) {
+      throw new UnauthorizedException(
+        'Access token is required.',
+      );
+    }
+
     const { data, error } =
       await this.supabase.auth.getUser(accessToken);
 
@@ -190,6 +213,7 @@ export class AuthService {
       );
     }
 
-    return user;
+    // Role is obtained from the database, not JWT metadata.
+    return this.toPublicUser(user);
   }
 }
