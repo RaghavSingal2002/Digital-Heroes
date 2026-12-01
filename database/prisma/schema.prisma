@@ -140,7 +140,7 @@ model Order {
   paymentStatus     PaymentStatus @default(PENDING)
   paymentMethod     String?
   razorpayOrderId   String?       @unique
-  razorpayPaymentId String?
+  razorpayPaymentId String? @unique
   razorpaySignature String?
 
   userId String @db.Uuid

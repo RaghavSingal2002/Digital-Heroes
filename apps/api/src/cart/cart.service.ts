@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   NotFoundException,
@@ -57,6 +58,18 @@ export class CartService {
   }
 
   async addItem(userId: string, dto: AddCartItemDto) {
+    const quantity = dto.quantity ?? 1;
+
+    if (
+      !Number.isInteger(quantity) ||
+      quantity < 1 ||
+      quantity > 100
+    ) {
+      throw new BadRequestException(
+        'Quantity must be between 1 and 100.',
+      );
+    }
+
     const product = await this.prisma.product.findUnique({
       where: { id: dto.productId },
     });
@@ -104,12 +117,18 @@ export class CartService {
     });
 
     if (existingItem) {
+      const newQuantity = existingItem.quantity + quantity;
+
+      if (newQuantity > 100) {
+        throw new BadRequestException(
+          'Maximum quantity of 100 per cart item exceeded.',
+        );
+      }
+
       return this.prisma.cartItem.update({
         where: { id: existingItem.id },
         data: {
-          quantity: {
-            increment: dto.quantity ?? 1,
-          },
+          quantity: newQuantity,
         },
         include: {
           product: true,
@@ -123,7 +142,7 @@ export class CartService {
         cartId: cart.id,
         productId: product.id,
         designId: dto.designId ?? null,
-        quantity: dto.quantity ?? 1,
+        quantity,
         unitPrice: product.basePrice,
       },
       include: {
@@ -138,6 +157,16 @@ export class CartService {
     itemId: string,
     dto: UpdateCartItemDto,
   ) {
+    if (
+      !Number.isInteger(dto.quantity) ||
+      dto.quantity < 1 ||
+      dto.quantity > 100
+    ) {
+      throw new BadRequestException(
+        'Quantity must be between 1 and 100.',
+      );
+    }
+
     const item = await this.prisma.cartItem.findUnique({
       where: { id: itemId },
       include: { cart: true },
@@ -155,7 +184,9 @@ export class CartService {
 
     return this.prisma.cartItem.update({
       where: { id: itemId },
-      data: { quantity: dto.quantity },
+      data: {
+        quantity: dto.quantity,
+      },
       include: {
         product: true,
         design: true,
@@ -194,11 +225,15 @@ export class CartService {
     });
 
     if (!cart) {
-      return { message: 'Cart is already empty.' };
+      return {
+        message: 'Cart is already empty.',
+      };
     }
 
     await this.prisma.cartItem.deleteMany({
-      where: { cartId: cart.id },
+      where: {
+        cartId: cart.id,
+      },
     });
 
     return {

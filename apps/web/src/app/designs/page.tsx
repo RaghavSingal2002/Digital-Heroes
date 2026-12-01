@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import Navbar from "@/components/navbar";
 
@@ -139,11 +140,14 @@ export default function DesignsPage() {
                 key={design.id}
                 className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
               >
-                <div className="flex h-52 items-center justify-center bg-gray-100">
+                <div className="relative flex h-52 items-center justify-center bg-gray-100">
                   {design.previewUrl ? (
-                    <img
+                    <Image
                       src={design.previewUrl}
                       alt={design.name}
+                      width={400}
+                      height={208}
+                      unoptimized
                       className="h-full w-full object-contain"
                     />
                   ) : (

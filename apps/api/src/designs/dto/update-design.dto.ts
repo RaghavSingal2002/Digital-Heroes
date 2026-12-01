@@ -1,3 +1,4 @@
+
 import {
   IsString,
   IsNotEmpty,
@@ -5,6 +6,7 @@ import {
   IsObject,
   IsInt,
   Min,
+  Max,
   MaxLength,
 } from 'class-validator';
 
@@ -21,15 +23,18 @@ export class UpdateDesignDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(2000000)
   previewUrl?: string;
 
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(5000)
   width?: number;
 
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(5000)
   height?: number;
 }

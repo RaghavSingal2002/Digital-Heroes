@@ -1,11 +1,13 @@
+
 import {
   Injectable,
   NotFoundException,
   ForbiddenException,
+  BadRequestException,
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
-import { Prisma } from '@prisma/client';
+import { Prisma, ProductStatus } from '@prisma/client';
 
 import { CreateDesignDto } from './dto/create-design.dto';
 import { UpdateDesignDto } from './dto/update-design.dto';
@@ -14,13 +16,36 @@ import { UpdateDesignDto } from './dto/update-design.dto';
 export class DesignsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Create a new design
   async create(userId: string, dto: CreateDesignDto) {
+    if (dto.productId) {
+      const product = await this.prisma.product.findUnique({
+        where: {
+          id: dto.productId,
+        },
+        select: {
+          id: true,
+          status: true,
+        },
+      });
+
+      if (!product) {
+        throw new NotFoundException('Selected product not found.');
+      }
+
+      if (product.status !== ProductStatus.ACTIVE) {
+        throw new BadRequestException(
+          'Cannot create a design for an inactive product.',
+        );
+      }
+    }
+
     const design = await this.prisma.design.create({
       data: {
-        name: dto.name,
+        name: dto.name.trim(),
         canvasData: dto.canvasData as Prisma.InputJsonValue,
-        productId: dto.productId,
+        ...(dto.productId && {
+          productId: dto.productId,
+        }),
         previewUrl: dto.previewUrl,
         width: dto.width ?? 800,
         height: dto.height ?? 600,
@@ -37,7 +62,6 @@ export class DesignsService {
     };
   }
 
-  // Get all designs belonging to the logged-in user
   async findAll(userId: string) {
     const designs = await this.prisma.design.findMany({
       where: {
@@ -57,7 +81,6 @@ export class DesignsService {
     };
   }
 
-  // Get one design belonging to the logged-in user
   async findOne(userId: string, designId: string) {
     const design = await this.prisma.design.findUnique({
       where: {
@@ -84,7 +107,6 @@ export class DesignsService {
     };
   }
 
-  // Update an existing design
   async update(
     userId: string,
     designId: string,
@@ -111,15 +133,21 @@ export class DesignsService {
         id: designId,
       },
       data: {
-        ...(dto.name !== undefined && { name: dto.name }),
+        ...(dto.name !== undefined && {
+          name: dto.name.trim(),
+        }),
         ...(dto.canvasData !== undefined && {
           canvasData: dto.canvasData as Prisma.InputJsonValue,
         }),
         ...(dto.previewUrl !== undefined && {
           previewUrl: dto.previewUrl,
         }),
-        ...(dto.width !== undefined && { width: dto.width }),
-        ...(dto.height !== undefined && { height: dto.height }),
+        ...(dto.width !== undefined && {
+          width: dto.width,
+        }),
+        ...(dto.height !== undefined && {
+          height: dto.height,
+        }),
       },
       include: {
         product: true,
@@ -132,7 +160,6 @@ export class DesignsService {
     };
   }
 
-  // Delete an existing design
   async remove(userId: string, designId: string) {
     const existing = await this.prisma.design.findUnique({
       where: {

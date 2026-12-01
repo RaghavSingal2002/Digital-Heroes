@@ -2,14 +2,9 @@ import {
   Injectable,
   InternalServerErrorException,
 } from '@nestjs/common';
-
 import { ConfigService } from '@nestjs/config';
 import Razorpay = require('razorpay');
-
-import {
-  createHmac,
-  timingSafeEqual,
-} from 'crypto';
+import { createHmac, timingSafeEqual } from 'crypto';
 
 @Injectable()
 export class RazorpayService {
@@ -18,9 +13,7 @@ export class RazorpayService {
   private readonly keySecret: string;
   private readonly webhookSecret: string;
 
-  constructor(
-    private readonly configService: ConfigService,
-  ) {
+  constructor(private readonly configService: ConfigService) {
     this.keyId =
       this.configService.get<string>('RAZORPAY_KEY_ID') || '';
 
@@ -30,10 +23,19 @@ export class RazorpayService {
     this.webhookSecret =
       this.configService.get<string>('RAZORPAY_WEBHOOK_SECRET') || '';
 
-    // Checkout credentials are mandatory.
+    const nodeEnv =
+      this.configService.get<string>('NODE_ENV') ||
+      process.env.NODE_ENV;
+
     if (!this.keyId || !this.keySecret) {
       throw new InternalServerErrorException(
         'Razorpay credentials are not configured.',
+      );
+    }
+
+    if (nodeEnv === 'production' && !this.webhookSecret) {
+      throw new InternalServerErrorException(
+        'Razorpay webhook secret is not configured.',
       );
     }
 
@@ -43,32 +45,22 @@ export class RazorpayService {
     });
   }
 
-  /**
-   * Returns the public Razorpay Key ID.
-   * Safe to send to the frontend.
-   */
   getKeyId(): string {
     return this.keyId;
   }
 
-  /**
-   * Creates a Razorpay payment order.
-   * Amount must be supplied in paise.
-   */
-  async createPaymentOrder(
-    amount: number,
-    receipt: string,
-  ) {
-    if (
-      !Number.isSafeInteger(amount) ||
-      amount <= 0
-    ) {
+  async createPaymentOrder(amount: number, receipt: string) {
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
       throw new InternalServerErrorException(
         'Invalid payment amount.',
       );
     }
 
-    if (!receipt || receipt.length > 40) {
+    if (
+      typeof receipt !== 'string' ||
+      !receipt.trim() ||
+      receipt.length > 40
+    ) {
       throw new InternalServerErrorException(
         'Invalid Razorpay receipt.',
       );
@@ -81,12 +73,8 @@ export class RazorpayService {
     });
   }
 
-  /**
-   * Fetches payment details directly from Razorpay.
-   * Used to independently verify payment status.
-   */
   async fetchPayment(paymentId: string) {
-    if (!paymentId) {
+    if (typeof paymentId !== 'string' || !paymentId.trim()) {
       throw new InternalServerErrorException(
         'Payment ID is required.',
       );
@@ -95,10 +83,6 @@ export class RazorpayService {
     return this.razorpay.payments.fetch(paymentId);
   }
 
-  /**
-   * Verifies Razorpay Checkout payment signature.
-   * Formula: HMAC_SHA256(orderId|paymentId, keySecret)
-   */
   verifyPaymentSignature(
     orderId: string,
     paymentId: string,
@@ -113,22 +97,11 @@ export class RazorpayService {
       return false;
     }
 
-    const expectedSignature = createHmac(
-      'sha256',
-      this.keySecret,
-    )
+    const expected = createHmac('sha256', this.keySecret)
       .update(`${orderId}|${paymentId}`)
-      .digest('hex');
+      .digest();
 
-    const expected = Buffer.from(
-      expectedSignature,
-      'hex',
-    );
-
-    const received = Buffer.from(
-      signature,
-      'hex',
-    );
+    const received = Buffer.from(signature, 'hex');
 
     return (
       expected.length === received.length &&
@@ -136,10 +109,6 @@ export class RazorpayService {
     );
   }
 
-  /**
-   * Verifies Razorpay webhook signature.
-   * rawBody must be the original, unmodified HTTP request body.
-   */
   verifyWebhookSignature(
     rawBody: Buffer,
     signature: string,
@@ -153,22 +122,11 @@ export class RazorpayService {
       return false;
     }
 
-    const expectedSignature = createHmac(
-      'sha256',
-      this.webhookSecret,
-    )
+    const expected = createHmac('sha256', this.webhookSecret)
       .update(rawBody)
-      .digest('hex');
+      .digest();
 
-    const expected = Buffer.from(
-      expectedSignature,
-      'hex',
-    );
-
-    const received = Buffer.from(
-      signature,
-      'hex',
-    );
+    const received = Buffer.from(signature, 'hex');
 
     return (
       expected.length === received.length &&

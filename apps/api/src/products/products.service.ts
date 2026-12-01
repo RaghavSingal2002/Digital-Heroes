@@ -1,3 +1,4 @@
+
 import {
   Injectable,
   NotFoundException,
@@ -22,7 +23,10 @@ export class ProductsService {
       .replace(/^-|-$/g, '');
   }
 
-  private async createUniqueSlug(name: string): Promise<string> {
+  private async createUniqueSlug(
+    name: string,
+    excludeProductId?: string,
+  ): Promise<string> {
     const baseSlug = this.generateSlug(name);
 
     if (!baseSlug) {
@@ -34,10 +38,17 @@ export class ProductsService {
     let slug = baseSlug;
     let counter = 1;
 
-    while (await this.prisma.product.findUnique({
-      where: { slug },
-      select: { id: true },
-    })) {
+    while (
+      await this.prisma.product.findFirst({
+        where: {
+          slug,
+          ...(excludeProductId
+            ? { id: { not: excludeProductId } }
+            : {}),
+        },
+        select: { id: true },
+      })
+    ) {
       counter++;
       slug = `${baseSlug}-${counter}`;
     }
@@ -45,7 +56,6 @@ export class ProductsService {
     return slug;
   }
 
-  // Get active products with search, filtering and pagination
   async findAll(
     page = 1,
     limit = 10,
@@ -53,14 +63,38 @@ export class ProductsService {
     category?: string,
   ) {
     if (
-      !Number.isInteger(page) ||
-      !Number.isInteger(limit) ||
+      !Number.isSafeInteger(page) ||
+      !Number.isSafeInteger(limit) ||
       page < 1 ||
+      page > 1000000 ||
       limit < 1 ||
       limit > 100
     ) {
       throw new BadRequestException(
-        'Invalid pagination values. Limit must be between 1 and 100.',
+        'Invalid pagination values.',
+      );
+    }
+
+    const skip = (page - 1) * limit;
+
+    if (!Number.isSafeInteger(skip)) {
+      throw new BadRequestException(
+        'Invalid pagination offset.',
+      );
+    }
+
+    const searchTerm = search?.trim();
+    const categoryTerm = category?.trim();
+
+    if (searchTerm && searchTerm.length > 100) {
+      throw new BadRequestException(
+        'Search query cannot exceed 100 characters.',
+      );
+    }
+
+    if (categoryTerm && categoryTerm.length > 100) {
+      throw new BadRequestException(
+        'Category cannot exceed 100 characters.',
       );
     }
 
@@ -68,16 +102,26 @@ export class ProductsService {
       status: ProductStatus.ACTIVE,
     };
 
-    if (search?.trim()) {
+    if (searchTerm) {
       where.OR = [
-        { name: { contains: search.trim(), mode: 'insensitive' } },
-        { description: { contains: search.trim(), mode: 'insensitive' } },
+        {
+          name: {
+            contains: searchTerm,
+            mode: 'insensitive',
+          },
+        },
+        {
+          description: {
+            contains: searchTerm,
+            mode: 'insensitive',
+          },
+        },
       ];
     }
 
-    if (category?.trim()) {
+    if (categoryTerm) {
       where.category = {
-        equals: category.trim(),
+        equals: categoryTerm,
         mode: 'insensitive',
       };
     }
@@ -85,7 +129,7 @@ export class ProductsService {
     const [products, total] = await Promise.all([
       this.prisma.product.findMany({
         where,
-        skip: (page - 1) * limit,
+        skip,
         take: limit,
         orderBy: { createdAt: 'desc' },
       }),
@@ -105,7 +149,6 @@ export class ProductsService {
     };
   }
 
-  // Get a single active product by ID or slug
   async findOne(identifier: string) {
     const product = await this.prisma.product.findFirst({
       where: {
@@ -127,7 +170,6 @@ export class ProductsService {
     };
   }
 
-  // Create a product
   async create(dto: CreateProductDto) {
     const slug = await this.createUniqueSlug(dto.name);
 
@@ -136,7 +178,7 @@ export class ProductsService {
         data: {
           name: dto.name.trim(),
           slug,
-          description: dto.description?.trim(),
+          description: dto.description.trim(),
           category: dto.category.trim(),
           basePrice: new Prisma.Decimal(dto.basePrice),
           status: dto.status ?? ProductStatus.DRAFT,
@@ -162,7 +204,6 @@ export class ProductsService {
     }
   }
 
-  // Update a product
   async update(id: string, dto: UpdateProductDto) {
     const existing = await this.prisma.product.findUnique({
       where: { id },
@@ -172,38 +213,58 @@ export class ProductsService {
       throw new NotFoundException('Product not found.');
     }
 
-    const product = await this.prisma.product.update({
-      where: { id },
-      data: {
-        ...(dto.name !== undefined && {
-          name: dto.name.trim(),
-          slug: await this.createUniqueSlug(dto.name),
-        }),
-        ...(dto.description !== undefined && {
-          description: dto.description.trim(),
-        }),
-        ...(dto.category !== undefined && {
-          category: dto.category.trim(),
-        }),
-        ...(dto.basePrice !== undefined && {
-          basePrice: new Prisma.Decimal(dto.basePrice),
-        }),
-        ...(dto.status !== undefined && {
-          status: dto.status,
-        }),
-        ...(dto.metadata !== undefined && {
-          metadata: dto.metadata,
-        }),
-      },
-    });
+    const updatedName =
+      dto.name !== undefined ? dto.name.trim() : existing.name;
 
-    return {
-      message: 'Product updated successfully.',
-      data: product,
-    };
+    const slug =
+      dto.name !== undefined && updatedName !== existing.name
+        ? await this.createUniqueSlug(updatedName, id)
+        : existing.slug;
+
+    try {
+      const product = await this.prisma.product.update({
+        where: { id },
+        data: {
+          ...(dto.name !== undefined && {
+            name: updatedName,
+            slug,
+          }),
+          ...(dto.description !== undefined && {
+            description: dto.description.trim(),
+          }),
+          ...(dto.category !== undefined && {
+            category: dto.category.trim(),
+          }),
+          ...(dto.basePrice !== undefined && {
+            basePrice: new Prisma.Decimal(dto.basePrice),
+          }),
+          ...(dto.status !== undefined && {
+            status: dto.status,
+          }),
+          ...(dto.metadata !== undefined && {
+            metadata: dto.metadata,
+          }),
+        },
+      });
+
+      return {
+        message: 'Product updated successfully.',
+        data: product,
+      };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException(
+          'A product with this slug already exists.',
+        );
+      }
+
+      throw error;
+    }
   }
 
-  // Delete a product
   async remove(id: string) {
     const existing = await this.prisma.product.findUnique({
       where: { id },
@@ -220,7 +281,7 @@ export class ProductsService {
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&
-        error.code === 'P2003'
+        (error.code === 'P2003' || error.code === 'P2014')
       ) {
         throw new ConflictException(
           'This product is already associated with designs or orders. Archive it instead of deleting it.',

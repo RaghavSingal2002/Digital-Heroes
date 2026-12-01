@@ -29,21 +29,11 @@ export class AdminController {
     private readonly adminService: AdminService,
   ) {}
 
-  // ==========================================
-  // DASHBOARD ANALYTICS
-  // ==========================================
-
-  // GET /api/admin/dashboard
   @Get('dashboard')
   getDashboard() {
     return this.adminService.getDashboard();
   }
 
-  // ==========================================
-  // ORDER MANAGEMENT
-  // ==========================================
-
-  // GET /api/admin/orders?page=1&limit=20&search=test&status=PENDING
   @Get('orders')
   getAllOrders(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe)
@@ -102,7 +92,6 @@ export class AdminController {
     );
   }
 
-  // GET /api/admin/orders/:id
   @Get('orders/:id')
   getOrderById(
     @Param('id', ParseUUIDPipe)
@@ -111,7 +100,6 @@ export class AdminController {
     return this.adminService.getOrderById(id);
   }
 
-  // PATCH /api/admin/orders/:id/status
   @Patch('orders/:id/status')
   updateOrderStatus(
     @Param('id', ParseUUIDPipe)
@@ -126,11 +114,6 @@ export class AdminController {
     );
   }
 
-  // ==========================================
-  // CUSTOMER MANAGEMENT
-  // ==========================================
-
-  // GET /api/admin/customers?search=test
   @Get('customers')
   getCustomers(
     @Query('search')
@@ -149,7 +132,6 @@ export class AdminController {
     );
   }
 
-  // GET /api/admin/customers/:id
   @Get('customers/:id')
   getCustomerById(
     @Param('id', ParseUUIDPipe)
@@ -158,7 +140,6 @@ export class AdminController {
     return this.adminService.getCustomerById(id);
   }
 
-  // PATCH /api/admin/customers/:id
   @Patch('customers/:id')
   updateCustomerStatus(
     @Param('id', ParseUUIDPipe)

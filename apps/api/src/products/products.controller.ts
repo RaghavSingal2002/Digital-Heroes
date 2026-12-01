@@ -12,6 +12,7 @@ import {
   UseGuards,
   DefaultValuePipe,
   ParseIntPipe,
+  BadRequestException,
 } from '@nestjs/common';
 
 import { ProductsService } from './products.service';
@@ -27,7 +28,6 @@ export class ProductsController {
     private readonly productsService: ProductsService,
   ) {}
 
-  // Public: List products
   @Get()
   findAll(
     @Query('page', new DefaultValuePipe(1), ParseIntPipe)
@@ -39,15 +39,41 @@ export class ProductsController {
     @Query('search') search?: string,
     @Query('category') category?: string,
   ) {
+    if (page < 1 || page > 1000000) {
+      throw new BadRequestException(
+        'Page must be between 1 and 1000000.',
+      );
+    }
+
+    if (limit < 1 || limit > 100) {
+      throw new BadRequestException(
+        'Limit must be between 1 and 100.',
+      );
+    }
+
+    const normalizedSearch = search?.trim();
+    const normalizedCategory = category?.trim();
+
+    if (normalizedSearch && normalizedSearch.length > 100) {
+      throw new BadRequestException(
+        'Search query cannot exceed 100 characters.',
+      );
+    }
+
+    if (normalizedCategory && normalizedCategory.length > 100) {
+      throw new BadRequestException(
+        'Category cannot exceed 100 characters.',
+      );
+    }
+
     return this.productsService.findAll(
       page,
       limit,
-      search,
-      category,
+      normalizedSearch,
+      normalizedCategory,
     );
   }
 
-  // Public: Get product by UUID or slug
   @Get(':identifier')
   findOne(
     @Param('identifier') identifier: string,
@@ -55,7 +81,6 @@ export class ProductsController {
     return this.productsService.findOne(identifier);
   }
 
-  // Admin: Create product
   @Post()
   @UseGuards(SupabaseAuthGuard, AdminGuard)
   create(
@@ -64,7 +89,6 @@ export class ProductsController {
     return this.productsService.create(dto);
   }
 
-  // Admin: Update product
   @Patch(':id')
   @UseGuards(SupabaseAuthGuard, AdminGuard)
   update(
@@ -74,7 +98,6 @@ export class ProductsController {
     return this.productsService.update(id, dto);
   }
 
-  // Admin: Delete product
   @Delete(':id')
   @UseGuards(SupabaseAuthGuard, AdminGuard)
   remove(

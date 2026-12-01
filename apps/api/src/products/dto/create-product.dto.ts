@@ -1,3 +1,4 @@
+
 import {
   IsString,
   IsNotEmpty,
@@ -8,9 +9,10 @@ import {
   IsEnum,
   IsObject,
 } from 'class-validator';
+
 import { ProductStatus } from '@prisma/client';
+
 export class CreateProductDto {
-  @IsOptional()
   @IsString()
   @IsNotEmpty()
   @MaxLength(150)

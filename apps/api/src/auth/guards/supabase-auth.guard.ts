@@ -17,13 +17,22 @@ export class SupabaseAuthGuard implements CanActivate {
 
     const authorization = request.headers.authorization;
 
-    if (!authorization || !authorization.startsWith('Bearer ')) {
+    if (
+      typeof authorization !== 'string' ||
+      !authorization.startsWith('Bearer ')
+    ) {
       throw new UnauthorizedException(
         'Authorization token required.',
       );
     }
 
-    const token = authorization.substring(7);
+    const token = authorization.substring(7).trim();
+
+    if (!token) {
+      throw new UnauthorizedException(
+        'Authorization token required.',
+      );
+    }
 
     request.user = await this.authService.validateAccessToken(token);
 

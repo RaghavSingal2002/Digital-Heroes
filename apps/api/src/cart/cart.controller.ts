@@ -1,3 +1,4 @@
+
 import {
   Controller,
   Get,
@@ -40,11 +41,7 @@ export class CartController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateCartItemDto,
   ) {
-    return this.cartService.updateItem(
-      req.user.id,
-      id,
-      dto,
-    );
+    return this.cartService.updateItem(req.user.id, id, dto);
   }
 
   @Delete('items/:id')
