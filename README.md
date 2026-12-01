@@ -714,4 +714,3 @@ permitting reuse or redistribution.
 ------------------------------------------------------------------------
 
 Built with Next.js, NestJS, PostgreSQL, Supabase, Prisma, and Razorpay.
-:::
