@@ -713,9 +713,5 @@ permitting reuse or redistribution.
 
 ------------------------------------------------------------------------
 
-::: {align="center"}
-**Digital Heroes --- Personalize your products. Simplify your
-shopping.**
-
 Built with Next.js, NestJS, PostgreSQL, Supabase, Prisma, and Razorpay.
 :::
