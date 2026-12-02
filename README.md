@@ -1,4 +1,4 @@
-# Digital Heroes
+# PixelCraft
 
 ### Create. Customize. Order. Track.
 
